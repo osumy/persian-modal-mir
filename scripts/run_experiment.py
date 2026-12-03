@@ -193,8 +193,7 @@ def run_protocol(
     )
 
     num_workers = int(tr_cfg["num_workers"])
-    if is_distributed:
-        num_workers = min(1, num_workers)
+    use_pin_memory = torch.cuda.is_available() and num_workers > 0
 
     train_sampler = (
         DistributedSampler(train_ds, num_replicas=world_size, rank=rank, shuffle=True)
@@ -208,7 +207,7 @@ def run_protocol(
         sampler=train_sampler,
         num_workers=num_workers,
         collate_fn=collate_nava_bags,
-        pin_memory=torch.cuda.is_available(),
+        pin_memory=use_pin_memory,
     )
     val_loader = DataLoader(
         val_ds,
@@ -216,7 +215,7 @@ def run_protocol(
         shuffle=False,
         num_workers=num_workers,
         collate_fn=collate_nava_bags,
-        pin_memory=torch.cuda.is_available(),
+        pin_memory=use_pin_memory,
     )
     test_loader = DataLoader(
         test_ds,
@@ -224,7 +223,7 @@ def run_protocol(
         shuffle=False,
         num_workers=num_workers,
         collate_fn=collate_nava_bags,
-        pin_memory=torch.cuda.is_available(),
+        pin_memory=use_pin_memory,
     )
 
     device = (
@@ -337,6 +336,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--grad-accum", type=int, default=None)
+    parser.add_argument("--num-workers", type=int, default=None)
     parser.add_argument("--max-windows", type=int, default=None)
     parser.add_argument("--cache-dir", type=str, default=None)
     parser.add_argument("--max-minutes", type=float, default=None)
@@ -363,6 +363,8 @@ def main() -> None:
         cfg["training"]["batch_size"] = args.batch_size
     if args.grad_accum is not None:
         cfg["training"]["grad_accum_steps"] = args.grad_accum
+    if args.num_workers is not None:
+        cfg["training"]["num_workers"] = args.num_workers
     if args.max_windows is not None:
         cfg["data"]["max_windows_per_bag"] = args.max_windows
 

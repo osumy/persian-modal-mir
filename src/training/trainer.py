@@ -161,10 +161,22 @@ class Trainer:
             total_supcon += float(l_supcon.detach().item())
             num_steps += 1
             if self.rank == 0:
-                pbar.set_postfix(
-                    loss=f"{total_loss / num_steps:.3f}",
-                    focal=f"{total_focal / num_steps:.3f}",
-                )
+                mem_avail_gb = None
+                try:
+                    with open("/proc/meminfo", "r", encoding="utf-8") as mf:
+                        for line in mf:
+                            if line.startswith("MemAvailable:"):
+                                mem_avail_gb = int(line.split()[1]) / (1024.0 * 1024.0)
+                                break
+                except Exception:
+                    pass
+                postfix = {
+                    "loss": f"{total_loss / num_steps:.3f}",
+                    "focal": f"{total_focal / num_steps:.3f}",
+                }
+                if mem_avail_gb is not None:
+                    postfix["ram_free"] = f"{mem_avail_gb:.1f}G"
+                pbar.set_postfix(**postfix)
 
         if self.scheduler is not None:
             self.scheduler.step()
