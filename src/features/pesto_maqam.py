@@ -77,6 +77,7 @@ class PestoMaqamFrontend(nn.Module):
         subwindow_sec: float = 1.0,
         subwindow_hop_sec: float = 0.5,
         reference_hz: float = 55.0,
+        chunk_size: int = 8,
     ) -> None:
         super().__init__()
         from pesto import load_model
@@ -84,6 +85,7 @@ class PestoMaqamFrontend(nn.Module):
         self.sample_rate = sample_rate
         self.pesto_step_size_ms = pesto_step_size_ms
         self.reference_hz = reference_hz
+        self.chunk_size = max(1, int(chunk_size))
 
         templates, dang_names, bins_per_octave, sigma_cents = load_radif_templates(
             radif_yaml_path
@@ -115,17 +117,7 @@ class PestoMaqamFrontend(nn.Module):
     def output_dim(self) -> int:
         return self.num_dangs * self.bins_per_octave
 
-    @torch.no_grad()
-    def forward(self, waveforms: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Extract MaqamNet correlation sequence from a batch of audio windows.
-
-        Args:
-            waveforms: `(N, L)` mono audio tensor at `self.sample_rate`.
-
-        Returns:
-            corr_seq: `(N, T_sub, D * B)` circular cross-correlation sequence.
-            pitch_hist: `(N, T_sub, B)` confidence-weighted pitch-class histograms.
-        """
+    def _forward_chunk(self, waveforms: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         self.pesto.eval()
         # Run PESTO in float32 for numerical stability under AMP autocast
         with torch.amp.autocast(device_type=waveforms.device.type, enabled=False):
@@ -159,3 +151,27 @@ class PestoMaqamFrontend(nn.Module):
         corr = circular_cross_correlate(sub_hist, self.templates)  # (N, T_sub, D, B)
         corr_flat = corr.flatten(start_dim=2)  # (N, T_sub, D * B)
         return corr_flat, sub_hist
+
+    @torch.no_grad()
+    def forward(self, waveforms: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Extract MaqamNet correlation sequence from a batch of audio windows.
+
+        Args:
+            waveforms: `(N, L)` mono audio tensor at `self.sample_rate`.
+
+        Returns:
+            corr_seq: `(N, T_sub, D * B)` circular cross-correlation sequence.
+            pitch_hist: `(N, T_sub, B)` confidence-weighted pitch-class histograms.
+        """
+        n_win = waveforms.shape[0]
+        if n_win <= self.chunk_size:
+            return self._forward_chunk(waveforms)
+
+        corr_chunks: List[torch.Tensor] = []
+        hist_chunks: List[torch.Tensor] = []
+        for start in range(0, n_win, self.chunk_size):
+            end = min(n_win, start + self.chunk_size)
+            c_part, h_part = self._forward_chunk(waveforms[start:end])
+            corr_chunks.append(c_part)
+            hist_chunks.append(h_part)
+        return torch.cat(corr_chunks, dim=0), torch.cat(hist_chunks, dim=0)

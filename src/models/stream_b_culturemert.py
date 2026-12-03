@@ -119,17 +119,14 @@ class StreamBCultureMERT(nn.Module):
 
     def forward(self, waveforms: torch.Tensor) -> torch.Tensor:
         """Extract window-level embeddings `(N, 768)` from `(N, L)` waveforms."""
-        if self.resampler is not None:
-            wav_24k = self.resampler(waveforms)
-        else:
-            wav_24k = waveforms
-        wav_24k = self._normalize_utterance(wav_24k)
-
-        n_win = wav_24k.shape[0]
+        n_win = waveforms.shape[0]
         chunks: List[torch.Tensor] = []
         for start in range(0, n_win, self.window_chunk_size):
             end = min(n_win, start + self.window_chunk_size)
-            chunk = wav_24k[start:end]
+            raw_chunk = waveforms[start:end]
+            with torch.no_grad():
+                wav_24k = self.resampler(raw_chunk) if self.resampler is not None else raw_chunk
+                chunk = self._normalize_utterance(wav_24k)
             if self.training and self.gradient_checkpointing:
                 # Re-enable grad tracking cleanly with use_reentrant=False
                 emb = checkpoint(self._forward_chunk, chunk, use_reentrant=False)

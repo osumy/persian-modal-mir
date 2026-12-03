@@ -201,15 +201,24 @@ class Trainer:
 
     @torch.no_grad()
     def evaluate(self, loader: DataLoader, split_name: str = "Val") -> Dict[str, object]:
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
         self.raw_model.eval()
         y_true: List[int] = []
         y_pred: List[int] = []
         instruments: List[int] = []
         track_ids: List[str] = []
         attn_list: List[np.ndarray] = []
-        last_layer_weights: Optional[List[float]] = None
+        last_layer_weights: List[float] = (
+            torch.softmax(self.raw_model.stream_b.layer_weights, dim=0)
+            .detach()
+            .cpu()
+            .tolist()
+        )
 
-        for batch in tqdm(loader, desc=f"[{split_name}]", leave=False):
+        for batch in tqdm(
+            loader, desc=f"[{split_name}]", leave=False, disable=(self.rank != 0)
+        ):
             windows = batch["windows"].to(self.device, non_blocking=True)
             window_mask = batch["window_mask"].to(self.device, non_blocking=True)
             labels = batch["labels"]
@@ -228,9 +237,37 @@ class Trainer:
                 instruments.append(int(batch["instruments"][i].item()))
                 track_ids.append(str(batch["track_ids"][i]))
                 valid_len = int(mask_np[i].sum())
-                attn_list.append(attn[i, :valid_len])
+                attn_list.append(attn[i, :valid_len].astype(np.float32))
 
-        metrics = compute_classification_metrics(y_true, y_pred)
+        if self.is_distributed and dist.is_initialized():
+            local_payload = {
+                "y_true": y_true,
+                "y_pred": y_pred,
+                "instruments": instruments,
+                "track_ids": track_ids,
+                "attention_weights": [a.tolist() for a in attn_list],
+            }
+            gathered: List[Optional[Dict[str, object]]] = [None] * dist.get_world_size()
+            dist.all_gather_object(gathered, local_payload)
+            if self.rank == 0:
+                y_true, y_pred, instruments, track_ids, attn_list = [], [], [], [], []
+                for part in gathered:
+                    if not part:
+                        continue
+                    y_true.extend(part["y_true"])  # type: ignore[arg-type]
+                    y_pred.extend(part["y_pred"])  # type: ignore[arg-type]
+                    instruments.extend(part["instruments"])  # type: ignore[arg-type]
+                    track_ids.extend(part["track_ids"])  # type: ignore[arg-type]
+                    attn_list.extend(
+                        np.asarray(w, dtype=np.float32)
+                        for w in part["attention_weights"]  # type: ignore[union-attr]
+                    )
+
+        metrics = (
+            compute_classification_metrics(y_true, y_pred)
+            if (not self.is_distributed or self.rank == 0)
+            else {}
+        )
         return {
             "metrics": metrics,
             "y_true": y_true,
@@ -259,9 +296,9 @@ class Trainer:
             tr_loss, tr_focal, tr_supcon = self.train_one_epoch(
                 train_loader, epoch, sampler=train_sampler
             )
+            val_out = self.evaluate(val_loader, split_name="Val")
             should_stop = False
             if self.rank == 0:
-                val_out = self.evaluate(val_loader, split_name="Val")
                 val_metrics = val_out["metrics"]
                 val_acc = float(val_metrics["accuracy"])  # type: ignore[index]
                 val_f1 = float(val_metrics["macro_f1"])  # type: ignore[index]

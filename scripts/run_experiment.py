@@ -8,6 +8,7 @@ import json
 import os
 import random
 import sys
+import traceback
 from collections import Counter
 from pathlib import Path
 from typing import Dict, Optional
@@ -17,7 +18,7 @@ import torch
 import torch.distributed as dist
 import yaml
 from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 from torch.utils.data.distributed import DistributedSampler
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -210,8 +211,19 @@ def run_protocol(
         collate_fn=collate_nava_bags,
         pin_memory=use_pin_memory,
     )
+    val_eval_ds = (
+        Subset(val_ds, list(range(rank, len(val_ds), world_size)))
+        if is_distributed
+        else val_ds
+    )
+    test_eval_ds = (
+        Subset(test_ds, list(range(rank, len(test_ds), world_size)))
+        if is_distributed
+        else test_ds
+    )
+
     val_loader = DataLoader(
-        val_ds,
+        val_eval_ds,
         batch_size=int(tr_cfg["batch_size"]),
         shuffle=False,
         num_workers=num_workers,
@@ -219,7 +231,7 @@ def run_protocol(
         pin_memory=use_pin_memory,
     )
     test_loader = DataLoader(
-        test_ds,
+        test_eval_ds,
         batch_size=int(tr_cfg["batch_size"]),
         shuffle=False,
         num_workers=num_workers,
@@ -301,9 +313,9 @@ def run_protocol(
         dist.barrier()
 
     saved_metrics: Dict[str, object] = {}
+    trainer.load_trainable_checkpoint(best_ckpt)
+    test_out = trainer.evaluate(test_loader, split_name="Test")
     if rank == 0:
-        trainer.load_trainable_checkpoint(best_ckpt)
-        test_out = trainer.evaluate(test_loader, split_name="Test")
         saved_metrics = evaluate_and_save_artifacts(
             y_true=test_out["y_true"],  # type: ignore[arg-type]
             y_pred=test_out["y_pred"],  # type: ignore[arg-type]
@@ -318,9 +330,14 @@ def run_protocol(
         print(
             f"[{protocol}] Test Accuracy={saved_metrics['accuracy']:.4f} | "
             f"Macro-F1={saved_metrics['macro_f1']:.4f} | "
-            f"Weighted-F1={saved_metrics['weighted_f1']:.4f}"
+            f"Weighted-F1={saved_metrics['weighted_f1']:.4f}",
+            flush=True,
         )
-        print("Overlapping pairs:", json.dumps(saved_metrics["overlapping_pairs"], indent=2))
+        print(
+            "Overlapping pairs:",
+            json.dumps(saved_metrics["overlapping_pairs"], indent=2),
+            flush=True,
+        )
     if is_distributed:
         dist.barrier()
     return saved_metrics
@@ -375,6 +392,7 @@ def main() -> None:
     protocol = args.protocol or cfg["data"]["split_protocol"]
     radif_yaml = Path(args.radif_config)
 
+    had_error = False
     try:
         results = {}
         results[protocol] = run_protocol(
@@ -390,7 +408,7 @@ def main() -> None:
 
         if args.compare_random and protocol != "random":
             if rank == 0:
-                print("\n=== Running leaky Random Split baseline for comparison ===")
+                print("\n=== Running leaky Random Split baseline for comparison ===", flush=True)
             results["random"] = run_protocol(
                 cfg,
                 protocol="random",
@@ -405,9 +423,15 @@ def main() -> None:
                 summary_path = Path(cfg["training"]["output_dir"]) / "protocol_comparison.json"
                 with open(summary_path, "w", encoding="utf-8") as fh:
                     json.dump(results, fh, indent=2)
-                print(f"\nSaved protocol comparison to {summary_path}")
+                print(f"\nSaved protocol comparison to {summary_path}", flush=True)
+    except BaseException:
+        had_error = True
+        traceback.print_exc()
+        sys.stderr.flush()
+        sys.stdout.flush()
+        raise
     finally:
-        if is_distributed and dist.is_initialized():
+        if is_distributed and dist.is_initialized() and not had_error:
             dist.destroy_process_group()
 
 
