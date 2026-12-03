@@ -48,6 +48,8 @@ class StreamBCultureMERT(nn.Module):
         cfg = AutoConfig.from_pretrained(backbone_name, trust_remote_code=True)
         cfg.output_hidden_states = True
         cfg.return_dict = True
+        # Disable LayerDrop so all 12 transformer layers always run and hooks capture all 13 states
+        cfg.layerdrop = 0.0
         backbone = AutoModel.from_pretrained(
             backbone_name, config=cfg, trust_remote_code=True
         )
