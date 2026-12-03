@@ -13,8 +13,11 @@ from typing import Dict, Optional
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import yaml
+from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -112,8 +115,12 @@ def run_protocol(
     radif_yaml: Path,
     cache_dir: Optional[str] = None,
     max_minutes: Optional[float] = None,
+    rank: int = 0,
+    local_rank: int = 0,
+    world_size: int = 1,
 ) -> Dict[str, object]:
-    set_seed(int(cfg["seed"]))
+    is_distributed = world_size > 1
+    set_seed(int(cfg["seed"]) + rank)
     data_cfg = cfg["data"]
     aug_cfg = cfg["augmentation"]
     tr_cfg = cfg["training"]
@@ -135,16 +142,19 @@ def run_protocol(
         seed=int(cfg["seed"]),
     )
 
-    for split_name in ("train", "val", "test"):
-        print(summarize_records(splits[split_name], title=f"{protocol}/{split_name}"))
+    if rank == 0:
+        for split_name in ("train", "val", "test"):
+            print(summarize_records(splits[split_name], title=f"{protocol}/{split_name}"))
 
-    if cache_dir is not None:
+    if cache_dir is not None and rank == 0:
         precache_audio_files(
             splits["train"] + splits["val"] + splits["test"],
             target_sr=int(data_cfg["sample_rate"]),
             cache_dir=cache_dir,
             max_workers=4,
         )
+    if is_distributed:
+        dist.barrier()
 
     augmenter = PermittedAudioAugmenter(
         enabled=bool(aug_cfg["enabled"]),
@@ -183,10 +193,19 @@ def run_protocol(
     )
 
     num_workers = int(tr_cfg["num_workers"])
+    if is_distributed:
+        num_workers = min(1, num_workers)
+
+    train_sampler = (
+        DistributedSampler(train_ds, num_replicas=world_size, rank=rank, shuffle=True)
+        if is_distributed
+        else None
+    )
     train_loader = DataLoader(
         train_ds,
         batch_size=int(tr_cfg["batch_size"]),
-        shuffle=True,
+        shuffle=(train_sampler is None),
+        sampler=train_sampler,
         num_workers=num_workers,
         collate_fn=collate_nava_bags,
         pin_memory=torch.cuda.is_available(),
@@ -208,11 +227,27 @@ def run_protocol(
         pin_memory=torch.cuda.is_available(),
     )
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = build_model_from_config(cfg, radif_yaml)
-    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    total = sum(p.numel() for p in model.parameters())
-    print(f"Model params: trainable={trainable:,} / total={total:,} ({100*trainable/total:.2f}%)")
+    device = (
+        torch.device(f"cuda:{local_rank}")
+        if (is_distributed and torch.cuda.is_available())
+        else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    )
+    model = build_model_from_config(cfg, radif_yaml).to(device)
+    if is_distributed:
+        model = DDP(
+            model,
+            device_ids=[local_rank],
+            output_device=local_rank,
+            find_unused_parameters=False,
+        )
+    raw_model = model.module if hasattr(model, "module") else model
+    if rank == 0:
+        trainable = sum(p.numel() for p in raw_model.parameters() if p.requires_grad)
+        total = sum(p.numel() for p in raw_model.parameters())
+        print(
+            f"Model params: trainable={trainable:,} / total={total:,} "
+            f"({100*trainable/total:.2f}%) | world_size={world_size}"
+        )
 
     class_weights = compute_inverse_class_weights(
         [r.dastgah for r in splits["train"]], num_classes=int(data_cfg["num_classes"])
@@ -224,10 +259,10 @@ def run_protocol(
         supcon_temperature=float(loss_cfg["supcon_temperature"]),
     )
 
-    stream_a_params = [p for p in model.stream_a.parameters() if p.requires_grad]
+    stream_a_params = [p for p in raw_model.stream_a.parameters() if p.requires_grad]
     other_params = [
         p
-        for n, p in model.named_parameters()
+        for n, p in raw_model.named_parameters()
         if p.requires_grad and not n.startswith("stream_a.")
     ]
     optimizer = torch.optim.AdamW(
@@ -252,30 +287,42 @@ def run_protocol(
         grad_accum_steps=int(tr_cfg["grad_accum_steps"]),
         use_amp_fp16=bool(tr_cfg["use_amp_fp16"]),
         early_stopping_patience=int(tr_cfg.get("early_stopping_patience", 7)),
+        is_distributed=is_distributed,
+        rank=rank,
     )
     best_ckpt = trainer.fit(
-        train_loader, val_loader, epochs=epochs, max_minutes=max_minutes
+        train_loader,
+        val_loader,
+        epochs=epochs,
+        max_minutes=max_minutes,
+        train_sampler=train_sampler,
     )
-    trainer.load_trainable_checkpoint(best_ckpt)
+    if is_distributed:
+        dist.barrier()
 
-    test_out = trainer.evaluate(test_loader, split_name="Test")
-    saved_metrics = evaluate_and_save_artifacts(
-        y_true=test_out["y_true"],  # type: ignore[arg-type]
-        y_pred=test_out["y_pred"],  # type: ignore[arg-type]
-        instruments=test_out["instruments"],  # type: ignore[arg-type]
-        track_ids=test_out["track_ids"],  # type: ignore[arg-type]
-        attention_weights_list=test_out["attention_weights"],  # type: ignore[arg-type]
-        layer_weights=test_out["layer_weights"],  # type: ignore[arg-type]
-        output_dir=out_dir,
-        prefix=f"{protocol}_test",
-        hop_sec=float(data_cfg["hop_sec"]),
-    )
-    print(
-        f"[{protocol}] Test Accuracy={saved_metrics['accuracy']:.4f} | "
-        f"Macro-F1={saved_metrics['macro_f1']:.4f} | "
-        f"Weighted-F1={saved_metrics['weighted_f1']:.4f}"
-    )
-    print("Overlapping pairs:", json.dumps(saved_metrics["overlapping_pairs"], indent=2))
+    saved_metrics: Dict[str, object] = {}
+    if rank == 0:
+        trainer.load_trainable_checkpoint(best_ckpt)
+        test_out = trainer.evaluate(test_loader, split_name="Test")
+        saved_metrics = evaluate_and_save_artifacts(
+            y_true=test_out["y_true"],  # type: ignore[arg-type]
+            y_pred=test_out["y_pred"],  # type: ignore[arg-type]
+            instruments=test_out["instruments"],  # type: ignore[arg-type]
+            track_ids=test_out["track_ids"],  # type: ignore[arg-type]
+            attention_weights_list=test_out["attention_weights"],  # type: ignore[arg-type]
+            layer_weights=test_out["layer_weights"],  # type: ignore[arg-type]
+            output_dir=out_dir,
+            prefix=f"{protocol}_test",
+            hop_sec=float(data_cfg["hop_sec"]),
+        )
+        print(
+            f"[{protocol}] Test Accuracy={saved_metrics['accuracy']:.4f} | "
+            f"Macro-F1={saved_metrics['macro_f1']:.4f} | "
+            f"Weighted-F1={saved_metrics['weighted_f1']:.4f}"
+        )
+        print("Overlapping pairs:", json.dumps(saved_metrics["overlapping_pairs"], indent=2))
+    if is_distributed:
+        dist.barrier()
     return saved_metrics
 
 
@@ -289,10 +336,19 @@ def main() -> None:
     parser.add_argument("--output-dir", type=str, default=None)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--grad-accum", type=int, default=None)
     parser.add_argument("--max-windows", type=int, default=None)
     parser.add_argument("--cache-dir", type=str, default=None)
     parser.add_argument("--max-minutes", type=float, default=None)
     args = parser.parse_args()
+
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    is_distributed = world_size > 1
+    if is_distributed:
+        dist.init_process_group(backend="nccl")
+        torch.cuda.set_device(local_rank)
 
     with open(args.config, "r", encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh)
@@ -305,34 +361,48 @@ def main() -> None:
         cfg["training"]["epochs"] = args.epochs
     if args.batch_size is not None:
         cfg["training"]["batch_size"] = args.batch_size
+    if args.grad_accum is not None:
+        cfg["training"]["grad_accum_steps"] = args.grad_accum
     if args.max_windows is not None:
         cfg["data"]["max_windows_per_bag"] = args.max_windows
 
     protocol = args.protocol or cfg["data"]["split_protocol"]
     radif_yaml = Path(args.radif_config)
 
-    results = {}
-    results[protocol] = run_protocol(
-        cfg,
-        protocol=protocol,
-        radif_yaml=radif_yaml,
-        cache_dir=args.cache_dir,
-        max_minutes=args.max_minutes,
-    )
-
-    if args.compare_random and protocol != "random":
-        print("\n=== Running leaky Random Split baseline for comparison ===")
-        results["random"] = run_protocol(
+    try:
+        results = {}
+        results[protocol] = run_protocol(
             cfg,
-            protocol="random",
+            protocol=protocol,
             radif_yaml=radif_yaml,
             cache_dir=args.cache_dir,
             max_minutes=args.max_minutes,
+            rank=rank,
+            local_rank=local_rank,
+            world_size=world_size,
         )
-        summary_path = Path(cfg["training"]["output_dir"]) / "protocol_comparison.json"
-        with open(summary_path, "w", encoding="utf-8") as fh:
-            json.dump(results, fh, indent=2)
-        print(f"\nSaved protocol comparison to {summary_path}")
+
+        if args.compare_random and protocol != "random":
+            if rank == 0:
+                print("\n=== Running leaky Random Split baseline for comparison ===")
+            results["random"] = run_protocol(
+                cfg,
+                protocol="random",
+                radif_yaml=radif_yaml,
+                cache_dir=args.cache_dir,
+                max_minutes=args.max_minutes,
+                rank=rank,
+                local_rank=local_rank,
+                world_size=world_size,
+            )
+            if rank == 0:
+                summary_path = Path(cfg["training"]["output_dir"]) / "protocol_comparison.json"
+                with open(summary_path, "w", encoding="utf-8") as fh:
+                    json.dump(results, fh, indent=2)
+                print(f"\nSaved protocol comparison to {summary_path}")
+    finally:
+        if is_distributed and dist.is_initialized():
+            dist.destroy_process_group()
 
 
 if __name__ == "__main__":

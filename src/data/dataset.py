@@ -54,6 +54,7 @@ def load_mono_audio(
     try:
         audio_np, orig_sr = sf.read(filepath, dtype="float32", always_2d=True)
         mono = audio_np.mean(axis=1)
+        del audio_np
         if orig_sr != target_sr:
             mono = librosa.resample(mono, orig_sr=orig_sr, target_sr=target_sr)
     except Exception:
@@ -153,6 +154,7 @@ class NavaBagDataset(Dataset):
         rec = self.records[idx]
         waveform = load_mono_audio(rec.filepath, self.sample_rate, cache_dir=self.cache_dir)
         windows = self._slice_windows(waveform)  # (W, window_len)
+        del waveform
 
         # Slice windows first so long recordings (up to 34+ min) only augment selected windows
         if self.is_train and self.augmenter is not None:
