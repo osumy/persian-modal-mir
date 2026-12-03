@@ -25,6 +25,7 @@ from src.data import (
     PermittedAudioAugmenter,
     build_splits,
     collate_nava_bags,
+    precache_audio_files,
     scan_nava_dataset,
     summarize_records,
 )
@@ -136,6 +137,14 @@ def run_protocol(
 
     for split_name in ("train", "val", "test"):
         print(summarize_records(splits[split_name], title=f"{protocol}/{split_name}"))
+
+    if cache_dir is not None:
+        precache_audio_files(
+            splits["train"] + splits["val"] + splits["test"],
+            target_sr=int(data_cfg["sample_rate"]),
+            cache_dir=cache_dir,
+            max_workers=4,
+        )
 
     augmenter = PermittedAudioAugmenter(
         enabled=bool(aug_cfg["enabled"]),

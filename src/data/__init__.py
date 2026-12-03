@@ -7,7 +7,7 @@ from .splitter import (
     summarize_records,
 )
 from .augmentations import PermittedAudioAugmenter
-from .dataset import NavaBagDataset, collate_nava_bags, reflect_pad_to_length
+from .dataset import NavaBagDataset, collate_nava_bags, precache_audio_files, reflect_pad_to_length
 
 __all__ = [
     "DASTGAH_NAMES",
@@ -19,5 +19,6 @@ __all__ = [
     "PermittedAudioAugmenter",
     "NavaBagDataset",
     "collate_nava_bags",
+    "precache_audio_files",
     "reflect_pad_to_length",
 ]

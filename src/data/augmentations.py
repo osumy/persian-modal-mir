@@ -53,21 +53,22 @@ def sox_time_domain_pitch_shift(
         except Exception:
             pass
 
-    # 2. Try `sox` CLI binary if installed on Linux/Kaggle (supports 1D or 2D batch)
-    if shutil.which("sox") is not None and wav_2d.shape[0] == 1:
+    # 2. Try `sox` CLI binary if installed on Linux/Kaggle (supports 1D or 2D (W, L) batch as channels)
+    if shutil.which("sox") is not None:
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 in_p = Path(tmpdir) / "in.wav"
                 out_p = Path(tmpdir) / "out.wav"
-                sf.write(str(in_p), wav_2d.squeeze(0).cpu().numpy(), sample_rate)
+                # Write (L, W) so SoX shifts all windows in parallel in C++
+                sf.write(str(in_p), wav_2d.cpu().numpy().T, sample_rate)
                 subprocess.run(
                     ["sox", str(in_p), str(out_p), "pitch", f"{cents:.2f}", "rate", str(sample_rate)],
                     check=True,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                data, _ = sf.read(str(out_p), dtype="float32")
-                shifted = torch.from_numpy(data).unsqueeze(0)
+                data, _ = sf.read(str(out_p), dtype="float32", always_2d=True)
+                shifted = torch.from_numpy(data.T)
                 if shifted.shape[-1] >= wav_2d.shape[-1]:
                     shifted = shifted[..., : wav_2d.shape[-1]]
                 else:
@@ -78,9 +79,18 @@ def sox_time_domain_pitch_shift(
         except Exception:
             pass
 
-    # 3. Pure PyTorch fallback
+    # 3. Pure PyTorch fallback (process window-by-window to bound peak RAM)
     n_steps = cents / 100.0
-    shifted = torchaudio.functional.pitch_shift(wav_2d, sample_rate, n_steps=n_steps)
+    if wav_2d.shape[0] > 1:
+        shifted_rows = [
+            torchaudio.functional.pitch_shift(
+                wav_2d[i : i + 1], sample_rate, n_steps=n_steps
+            ).squeeze(0)
+            for i in range(wav_2d.shape[0])
+        ]
+        shifted = torch.stack(shifted_rows, dim=0)
+    else:
+        shifted = torchaudio.functional.pitch_shift(wav_2d, sample_rate, n_steps=n_steps)
     return shifted.squeeze(0) if orig_dim == 1 else shifted
 
 

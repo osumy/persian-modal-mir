@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -11,6 +12,7 @@ import soundfile as sf
 import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset
+from tqdm import tqdm
 
 from .augmentations import PermittedAudioAugmenter
 from .splitter import TrackRecord
@@ -65,6 +67,36 @@ def load_mono_audio(
         np.save(cache_path, clipped)
 
     return torch.from_numpy(mono)
+
+
+def precache_audio_files(
+    records: List[TrackRecord],
+    target_sr: int,
+    cache_dir: str | Path,
+    max_workers: int = 4,
+) -> None:
+    """Decode and cache all audio files once as compact int16 `.npy` arrays."""
+    cdir = Path(cache_dir)
+    cdir.mkdir(parents=True, exist_ok=True)
+    missing = [
+        r
+        for r in records
+        if not (cdir / f"{Path(r.filepath).stem}_{target_sr}.npy").is_file()
+    ]
+    if not missing:
+        return
+
+    def _worker(rec: TrackRecord) -> None:
+        load_mono_audio(rec.filepath, target_sr, cache_dir=cdir)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        list(
+            tqdm(
+                ex.map(_worker, missing),
+                total=len(missing),
+                desc=f"Pre-caching {len(missing)} tracks @ {target_sr}Hz",
+            )
+        )
 
 
 class NavaBagDataset(Dataset):
