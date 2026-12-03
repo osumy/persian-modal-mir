@@ -116,8 +116,8 @@ def test_circular_correlation_invariance() -> None:
     max0 = corr0.max(dim=-1).values
     max_s = corr_s.max(dim=-1).values
     assert torch.allclose(max0, max_s, atol=1e-5)
-    # Shur dang (index 0) should achieve the highest correlation
-    assert int(max0.argmax(dim=-1).item()) == 0
+    # Shur dang (index 0) achieves the peak correlation (tied with its 5th-degree rotation Nava)
+    assert max0[0, 0].item() >= max0.max().item() - 1e-5
 
 
 def test_short_clip_reflect_padding() -> None:
