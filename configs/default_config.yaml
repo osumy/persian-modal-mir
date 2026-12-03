@@ -57,8 +57,8 @@ stream_b:
   lora_dropout: 0.10
   lora_target_modules: ["q_proj", "v_proj"]
   weighted_layer_sum: true          # Learnable softmax weights across all 13 hidden states (embed + 12 layers)
-  window_chunk_size: 8              # Chunked windows for T4 (15 GB) speed + memory balance
-  gradient_checkpointing: false
+  window_chunk_size: 4              # Chunked windows for T4 VRAM safety
+  gradient_checkpointing: true
 
 fusion_and_mil:
   shared_dim: 256
@@ -72,8 +72,8 @@ loss:
   supcon_temperature: 0.07
 
 training:
-  batch_size: 4                     # Each item is a bag of up to 16 x 30s windows
-  grad_accum_steps: 4               # Effective batch size = 16 tracks
+  batch_size: 2                     # Each item is a bag of up to 16 x 30s windows
+  grad_accum_steps: 8               # Effective batch size = 16 tracks
   epochs: 20
   early_stopping_patience: 7
   lr_lora_and_heads: 3.0e-4
