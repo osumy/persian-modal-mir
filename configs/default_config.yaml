@@ -31,7 +31,7 @@ data:
 
 augmentation:
   enabled: true
-  sox_pitch_shift_cents: [-200, 200] # Time-domain pitch shift only (no Rubberband or Gaussian noise)
+  sox_pitch_shift_cents: [0, 0]      # Disabled on Kaggle (libsox/torchaudio pitch_shift crash hazard; Stream A is shift-invariant via FFT MaqamNet)
   chroma_roll_max_bins: 15           # Optional circular roll on folded pitch histogram
   time_mask_max_ratio: 0.10
   prob: 0.5
