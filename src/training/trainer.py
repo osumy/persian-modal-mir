@@ -280,14 +280,18 @@ class Trainer:
                 print(
                     f"Epoch {epoch:02d}/{epochs:02d} ({dt:.1f}s) | "
                     f"Train Loss={tr_loss:.4f} (Focal={tr_focal:.4f}, SupCon={tr_supcon:.4f}) | "
-                    f"Val Acc={val_acc:.4f} | Val Macro-F1={val_f1:.4f}"
+                    f"Val Acc={val_acc:.4f} | Val Macro-F1={val_f1:.4f}",
+                    flush=True,
                 )
 
                 if val_f1 > self.best_val_f1:
                     self.best_val_f1 = val_f1
                     self._save_trainable_checkpoint(best_ckpt)
                     no_improve = 0
-                    print(f"  -> Saved new best checkpoint (Val Macro-F1={val_f1:.4f})")
+                    print(
+                        f"  -> Saved new best checkpoint (Val Macro-F1={val_f1:.4f})",
+                        flush=True,
+                    )
                 else:
                     no_improve += 1
 

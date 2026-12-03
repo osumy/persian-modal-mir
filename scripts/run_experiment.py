@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import random
@@ -347,7 +348,10 @@ def main() -> None:
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     is_distributed = world_size > 1
     if is_distributed:
-        dist.init_process_group(backend="nccl")
+        dist.init_process_group(
+            backend="nccl",
+            timeout=datetime.timedelta(minutes=120),
+        )
         torch.cuda.set_device(local_rank)
 
     with open(args.config, "r", encoding="utf-8") as fh:
