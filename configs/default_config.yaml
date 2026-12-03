@@ -1,0 +1,84 @@
+seed: 42
+experiment_name: "persian_modal_dual_stream_v1"
+
+data:
+  dataset_root: "./data/NAVA"
+  sample_rate: 16000
+  culturemert_sample_rate: 24000
+  window_sec: 30.0
+  hop_sec: 15.0
+  max_windows_per_bag: 16          # Memory cap for long recordings up to 34+ minutes
+  eval_max_windows_per_bag: 32     # Evaluation cap (or null for all windows)
+  split_protocol: "artist_disjoint" # Options: artist_disjoint | leave_one_instrument_out | random | official_split
+  held_out_instrument: 0           # Used when split_protocol == leave_one_instrument_out
+  test_ratio: 0.20
+  val_ratio: 0.15
+  num_classes: 7                   # 7 canonical Dastgahs in NAVA
+  dastgah_names:
+    0: "Shur"
+    1: "Mahour"
+    2: "Segah"
+    3: "Chahargah"
+    4: "Homayoun"
+    5: "Nava"
+    6: "Rast-Panjgah"
+  instrument_names:
+    0: "Kamancheh"
+    1: "Tar"
+    2: "Setar"
+    3: "Ney"
+    4: "Santoor"
+
+augmentation:
+  enabled: true
+  sox_pitch_shift_cents: [-200, 200] # Time-domain pitch shift only (no Rubberband or Gaussian noise)
+  chroma_roll_max_bins: 15           # Optional circular roll on folded pitch histogram
+  time_mask_max_ratio: 0.10
+  prob: 0.5
+
+stream_a:
+  bins_per_octave: 60               # 20-cent resolution for koron (neutral 2nd) and sori
+  pesto_checkpoint: "mir-1k_g7"     # Lightweight PESTO front-end (~130k-2M params depending on variant, frozen)
+  pesto_step_size_ms: 20.0          # 50 Hz frame rate
+  subwindow_sec: 1.0                # 1-second sub-windows for soft pitch histogram + MaqamNet correlation
+  subwindow_hop_sec: 0.5            # 0.5-second hop -> 59 frames per 30s window
+  conformer_dim: 128
+  conformer_layers: 3
+  conformer_heads: 4
+  conformer_conv_kernel: 15
+  dropout: 0.15
+
+stream_b:
+  backbone_name: "ntua-slp/CultureMERT-95M"
+  freeze_backbone: true
+  use_lora: true
+  lora_r: 16
+  lora_alpha: 32
+  lora_dropout: 0.10
+  lora_target_modules: ["q_proj", "v_proj"]
+  weighted_layer_sum: true          # Learnable softmax weights across all 13 hidden states (embed + 12 layers)
+  window_chunk_size: 4              # Process windows in chunks inside Stream B to keep VRAM well under 2.5 GB
+  gradient_checkpointing: true
+
+fusion_and_mil:
+  shared_dim: 256
+  abmil_hidden_dim: 128
+  supcon_proj_dim: 128
+  dropout: 0.20
+
+loss:
+  focal_gamma: 2.0
+  supcon_weight: 0.35
+  supcon_temperature: 0.07
+
+training:
+  batch_size: 4                     # Each item is a bag of up to 16 x 30s windows
+  grad_accum_steps: 4               # Effective batch size = 16 tracks
+  epochs: 20
+  early_stopping_patience: 7
+  lr_lora_and_heads: 3.0e-4
+  lr_stream_a: 5.0e-4
+  weight_decay: 1.0e-2
+  use_amp_fp16: true
+  num_workers: 2
+  output_dir: "./outputs"

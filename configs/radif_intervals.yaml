@@ -1,0 +1,10 @@
+bins_per_octave: 60
+gaussian_sigma_cents: 18.0
+dangs:
+  shur_dang: [0, 150, 300, 500, 700, 800, 1000]         # Koron 2nd (150c) and minor 3rd (300c)
+  mahur_dang: [0, 200, 400, 500, 700, 900, 1100]        # Persian major scale and characteristic cadences (forud)
+  segah_dang: [0, 150, 350, 500, 700, 850, 1050]        # Neutral 3rd / koron-centered shahed and ist
+  chahargah_dang: [0, 150, 400, 500, 700, 850, 1100]    # Characteristic augmented 2nd between koron 2nd (150c) and 3rd (400c)
+  homayoun_dang: [0, 150, 400, 500, 700, 800, 1000]     # Koron 2nd -> major 3rd + minor 6th
+  nava_dang: [0, 200, 300, 500, 700, 850, 1000]         # Shares intervals with Shur, centered on 5th degree
+  rastpanjgah_dang: [0, 200, 400, 500, 700, 900, 1000]  # Overlaps initially with Mahour, modulates toward Sepehr/Nava

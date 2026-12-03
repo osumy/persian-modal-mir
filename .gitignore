@@ -1,0 +1,37 @@
+# Data & Cache
+/data/
+*.mp3
+*.wav
+*.flac
+*.npy
+*.npz
+
+# Training Outputs & Checkpoints
+outputs/
+checkpoints/
+logs/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+persian_modal_results.zip
+
+# Python & Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Secrets & Credentials
+.env
+kaggle.json
+*.pem
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
