@@ -78,6 +78,7 @@ class PestoMaqamFrontend(nn.Module):
         subwindow_hop_sec: float = 0.5,
         reference_hz: float = 55.0,
         chunk_size: int = 8,
+        chroma_roll_max_bins: int = 0,
     ) -> None:
         super().__init__()
         from pesto import load_model
@@ -86,6 +87,7 @@ class PestoMaqamFrontend(nn.Module):
         self.pesto_step_size_ms = pesto_step_size_ms
         self.reference_hz = reference_hz
         self.chunk_size = max(1, int(chunk_size))
+        self.chroma_roll_max_bins = max(0, int(chroma_roll_max_bins))
 
         templates, dang_names, bins_per_octave, sigma_cents = load_radif_templates(
             radif_yaml_path
@@ -148,6 +150,17 @@ class PestoMaqamFrontend(nn.Module):
             sub_hist = unfolded.sum(dim=-1)  # (N, T_sub, B)
 
         sub_hist = sub_hist / (torch.norm(sub_hist, p=2, dim=-1, keepdim=True) + 1e-6)
+        if self.training and self.chroma_roll_max_bins > 0:
+            shifts = torch.randint(
+                -self.chroma_roll_max_bins,
+                self.chroma_roll_max_bins + 1,
+                (sub_hist.shape[0],),
+                device=sub_hist.device,
+            )
+            sub_hist = torch.stack(
+                [torch.roll(sub_hist[i], shifts=int(shifts[i].item()), dims=-1) for i in range(sub_hist.shape[0])],
+                dim=0,
+            )
         corr = circular_cross_correlate(sub_hist, self.templates)  # (N, T_sub, D, B)
         corr_flat = corr.flatten(start_dim=2)  # (N, T_sub, D * B)
         return corr_flat, sub_hist

@@ -30,6 +30,7 @@ class StreamBCultureMERT(nn.Module):
         weighted_layer_sum: bool = True,
         window_chunk_size: int = 4,
         gradient_checkpointing: bool = True,
+        min_layer_idx: int = 0,
     ) -> None:
         super().__init__()
         self.input_sample_rate = input_sample_rate
@@ -37,6 +38,7 @@ class StreamBCultureMERT(nn.Module):
         self.weighted_layer_sum = weighted_layer_sum
         self.window_chunk_size = max(1, int(window_chunk_size))
         self.gradient_checkpointing = gradient_checkpointing
+        self.min_layer_idx = max(0, int(min_layer_idx))
 
         if input_sample_rate != target_sample_rate:
             self.resampler: nn.Module | None = torchaudio.transforms.Resample(
@@ -72,6 +74,14 @@ class StreamBCultureMERT(nn.Module):
         self.hidden_size = int(cfg.hidden_size)
         self.num_states = int(cfg.num_hidden_layers) + 1  # embed + 12 transformer layers
         self.layer_weights = nn.Parameter(torch.zeros(self.num_states))
+
+    def normalized_layer_weights(self) -> torch.Tensor:
+        """Compute softmax layer weights with optional lower-layer masking."""
+        logits = self.layer_weights
+        if self.min_layer_idx > 0 and self.min_layer_idx < self.num_states:
+            mask = torch.arange(self.num_states, device=logits.device) < self.min_layer_idx
+            logits = logits.masked_fill(mask, float("-inf"))
+        return F.softmax(logits, dim=0)
 
     def _normalize_utterance(self, wav_24k: torch.Tensor) -> torch.Tensor:
         """Apply zero-mean, unit-variance normalization per audio window."""
@@ -110,7 +120,7 @@ class StreamBCultureMERT(nn.Module):
 
         if self.weighted_layer_sum and len(hidden_states) == self.num_states:
             stacked = torch.stack(list(hidden_states), dim=0)  # (13, n_c, T, 768)
-            norm_w = F.softmax(self.layer_weights, dim=0).view(-1, 1, 1, 1)
+            norm_w = self.normalized_layer_weights().view(-1, 1, 1, 1)
             fused_seq = (norm_w.to(dtype=stacked.dtype) * stacked).sum(dim=0)
         else:
             fused_seq = outputs.last_hidden_state

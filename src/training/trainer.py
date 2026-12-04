@@ -229,7 +229,11 @@ class Trainer:
             preds = out["logits"].argmax(dim=-1).cpu().tolist()
             attn = out["attention_weights"].cpu().numpy()
             mask_np = window_mask.cpu().numpy()
-            last_layer_weights = out["layer_weights"].cpu().tolist()
+            last_layer_weights = (
+                out["layer_weights"].cpu().tolist()
+                if out.get("layer_weights") is not None
+                else None
+            )
 
             for i in range(len(preds)):
                 y_true.append(int(labels[i].item()))

@@ -80,7 +80,30 @@ def test_artist_disjoint_leakage() -> None:
     assert len(va_a & te_a) == 0
     for name in ("train", "val", "test"):
         classes = {r.dastgah for r in splits[name]}
+        insts = {r.instrument for r in splits[name]}
         assert len(classes) == 7, f"Split {name} missing classes: {classes}"
+        assert len(insts) == 5, f"Split {name} missing instruments: {insts}"
+
+    # Verify K-fold covers all artists cleanly without leakage or empty folds
+    all_artists = {r.artist_id for r in records}
+    fold_test_artists: set[str] = set()
+    for fold in range(5):
+        kf = build_splits(
+            records,
+            protocol="artist_disjoint_kfold",
+            num_folds=5,
+            fold_idx=fold,
+            seed=42,
+        )
+        assert len(kf["test"]) > 0
+        kf_tr = {r.artist_id for r in kf["train"]}
+        kf_va = {r.artist_id for r in kf["val"]}
+        kf_te = {r.artist_id for r in kf["test"]}
+        assert len(kf_tr & kf_va) == 0
+        assert len(kf_tr & kf_te) == 0
+        assert len(kf_va & kf_te) == 0
+        fold_test_artists |= kf_te
+    assert fold_test_artists == all_artists
 
     loio = build_splits(
         records, protocol="leave_one_instrument_out", held_out_instrument=0, seed=42
@@ -210,6 +233,49 @@ def test_forward_backward_shapes() -> None:
         for n, p in model.stream_b.backbone.named_parameters()
         if p.requires_grad
     )
+
+
+def test_stream_a_only_and_v11_features() -> None:
+    """Verify Stream-A-only ablation mode, chroma roll, temporal PE, and layer masking."""
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    sr = 16000
+    win_len = sr * 4
+
+    frontend = PestoMaqamFrontend(
+        radif_yaml_path=RADIF_YAML,
+        sample_rate=sr,
+        pesto_checkpoint="mir-1k_g7",
+        chroma_roll_max_bins=15,
+    )
+    stream_a = StreamAConformer(
+        input_dim=frontend.output_dim, d_model=128, num_layers=2, num_heads=4
+    )
+    model = DualStreamPersianModalNet(
+        frontend=frontend,
+        stream_a=stream_a,
+        stream_b=None,
+        shared_dim=128,
+        abmil_hidden_dim=64,
+        supcon_proj_dim=64,
+        num_classes=7,
+        stream_mode="stream_a_only",
+        use_temporal_pe=True,
+    ).to(device)
+    model.train()
+
+    windows = 0.2 * torch.randn(2, 3, win_len, device=device)
+    mask = torch.tensor(
+        [[True, True, True], [True, True, False]], dtype=torch.bool, device=device
+    )
+    out = model(windows, mask)
+    assert out["logits"].shape == (2, 7)
+    assert out["layer_weights"] is None
+    assert out["attention_weights"][1, 2].item() == pytest.approx(0.0, abs=1e-6)
+
+    loss = out["logits"].sum() + out["supcon_emb"].sum()
+    loss.backward()
+    assert model.stream_a.input_proj[1].weight.grad is not None
+    assert model.abmil.temporal_scale.grad is not None
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA GPU required for VRAM budget test")

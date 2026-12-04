@@ -9,11 +9,14 @@ data:
   hop_sec: 15.0
   max_windows_per_bag: 16          # Memory cap for long recordings up to 34+ minutes
   eval_max_windows_per_bag: 32     # Evaluation cap (or null for all windows)
-  split_protocol: "artist_disjoint" # Options: artist_disjoint | leave_one_instrument_out | random | official_split
+  split_protocol: "artist_disjoint" # Options: artist_disjoint | artist_disjoint_kfold | leave_one_instrument_out | random | official_split
   held_out_instrument: 0           # Used when split_protocol == leave_one_instrument_out
+  num_folds: 5
+  fold_idx: 0
   test_ratio: 0.20
   val_ratio: 0.15
   num_classes: 7                   # 7 canonical Dastgahs in NAVA
+  num_instruments: 5               # 5 instruments in NAVA
   dastgah_names:
     0: "Shur"
     1: "Mahour"
@@ -31,10 +34,10 @@ data:
 
 augmentation:
   enabled: true
-  sox_pitch_shift_cents: [0, 0]      # Disabled on Kaggle (libsox/torchaudio pitch_shift crash hazard; Stream A is shift-invariant via FFT MaqamNet)
-  chroma_roll_max_bins: 15           # Optional circular roll on folded pitch histogram
+  sox_pitch_shift_cents: [-150, 150] # Subtle time-domain pitch shift (via isolated sox CLI) for tonic robustness
+  chroma_roll_max_bins: 15           # Active circular pitch-histogram roll during training (up to ±300 cents)
   time_mask_max_ratio: 0.10
-  prob: 0.5
+  prob: 0.4
 
 stream_a:
   bins_per_octave: 60               # 20-cent resolution for koron (neutral 2nd) and sori
@@ -56,11 +59,15 @@ stream_b:
   lora_alpha: 32
   lora_dropout: 0.10
   lora_target_modules: ["q_proj", "v_proj"]
-  weighted_layer_sum: true          # Learnable softmax weights across all 13 hidden states (embed + 12 layers)
+  weighted_layer_sum: true          # Learnable softmax weights across CultureMERT states (masked below min_layer_idx)
+  min_layer_idx: 7                  # Restrict weighted sum to semantic layers L7..L12 (mask timbre-heavy CNN..L6)
   window_chunk_size: 4              # Chunked windows for T4 VRAM safety
   gradient_checkpointing: true
 
 fusion_and_mil:
+  stream_mode: "dual"               # Options: dual | stream_a_only
+  stream_b_dropout_prob: 0.35       # Randomly zero Stream B during training to prevent timbre shortcuts
+  use_temporal_pe: true             # Normalized [0..1] Daramad -> Awj -> Forud order encoding in ABMIL
   shared_dim: 256
   abmil_hidden_dim: 128
   supcon_proj_dim: 128

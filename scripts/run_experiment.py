@@ -65,10 +65,12 @@ def compute_inverse_class_weights(labels: list[int], num_classes: int) -> torch.
 
 def build_model_from_config(cfg: Dict, radif_yaml: Path) -> DualStreamPersianModalNet:
     data_cfg = cfg["data"]
+    aug_cfg = cfg["augmentation"]
     sa_cfg = cfg["stream_a"]
     sb_cfg = cfg["stream_b"]
     fm_cfg = cfg["fusion_and_mil"]
 
+    stream_mode = str(fm_cfg.get("stream_mode", "dual")).lower()
     frontend = PestoMaqamFrontend(
         radif_yaml_path=radif_yaml,
         sample_rate=int(data_cfg["sample_rate"]),
@@ -76,6 +78,7 @@ def build_model_from_config(cfg: Dict, radif_yaml: Path) -> DualStreamPersianMod
         pesto_step_size_ms=float(sa_cfg.get("pesto_step_size_ms", 20.0)),
         subwindow_sec=float(sa_cfg.get("subwindow_sec", 1.0)),
         subwindow_hop_sec=float(sa_cfg.get("subwindow_hop_sec", 0.5)),
+        chroma_roll_max_bins=int(aug_cfg.get("chroma_roll_max_bins", 0)),
     )
     stream_a = StreamAConformer(
         input_dim=frontend.output_dim,
@@ -85,20 +88,23 @@ def build_model_from_config(cfg: Dict, radif_yaml: Path) -> DualStreamPersianMod
         conv_kernel=int(sa_cfg.get("conformer_conv_kernel", 15)),
         dropout=float(sa_cfg["dropout"]),
     )
-    stream_b = StreamBCultureMERT(
-        backbone_name=str(sb_cfg["backbone_name"]),
-        input_sample_rate=int(data_cfg["sample_rate"]),
-        target_sample_rate=int(data_cfg.get("culturemert_sample_rate", 24000)),
-        freeze_backbone=bool(sb_cfg["freeze_backbone"]),
-        use_lora=bool(sb_cfg["use_lora"]),
-        lora_r=int(sb_cfg["lora_r"]),
-        lora_alpha=int(sb_cfg["lora_alpha"]),
-        lora_dropout=float(sb_cfg["lora_dropout"]),
-        lora_target_modules=sb_cfg["lora_target_modules"],
-        weighted_layer_sum=bool(sb_cfg["weighted_layer_sum"]),
-        window_chunk_size=int(sb_cfg.get("window_chunk_size", 4)),
-        gradient_checkpointing=bool(sb_cfg.get("gradient_checkpointing", True)),
-    )
+    stream_b: Optional[StreamBCultureMERT] = None
+    if stream_mode != "stream_a_only":
+        stream_b = StreamBCultureMERT(
+            backbone_name=str(sb_cfg["backbone_name"]),
+            input_sample_rate=int(data_cfg["sample_rate"]),
+            target_sample_rate=int(data_cfg.get("culturemert_sample_rate", 24000)),
+            freeze_backbone=bool(sb_cfg["freeze_backbone"]),
+            use_lora=bool(sb_cfg["use_lora"]),
+            lora_r=int(sb_cfg["lora_r"]),
+            lora_alpha=int(sb_cfg["lora_alpha"]),
+            lora_dropout=float(sb_cfg["lora_dropout"]),
+            lora_target_modules=sb_cfg["lora_target_modules"],
+            weighted_layer_sum=bool(sb_cfg["weighted_layer_sum"]),
+            window_chunk_size=int(sb_cfg.get("window_chunk_size", 4)),
+            gradient_checkpointing=bool(sb_cfg.get("gradient_checkpointing", True)),
+            min_layer_idx=int(sb_cfg.get("min_layer_idx", 0)),
+        )
     return DualStreamPersianModalNet(
         frontend=frontend,
         stream_a=stream_a,
@@ -108,6 +114,9 @@ def build_model_from_config(cfg: Dict, radif_yaml: Path) -> DualStreamPersianMod
         supcon_proj_dim=int(fm_cfg["supcon_proj_dim"]),
         num_classes=int(data_cfg["num_classes"]),
         dropout=float(fm_cfg["dropout"]),
+        stream_mode=stream_mode,
+        stream_b_dropout_prob=float(fm_cfg.get("stream_b_dropout_prob", 0.0)),
+        use_temporal_pe=bool(fm_cfg.get("use_temporal_pe", True)),
     )
 
 
@@ -117,6 +126,8 @@ def run_protocol(
     radif_yaml: Path,
     cache_dir: Optional[str] = None,
     max_minutes: Optional[float] = None,
+    resume_ckpt: Optional[str] = None,
+    run_tag: Optional[str] = None,
     rank: int = 0,
     local_rank: int = 0,
     world_size: int = 1,
@@ -128,8 +139,13 @@ def run_protocol(
     tr_cfg = cfg["training"]
     loss_cfg = cfg["loss"]
 
+    fold_idx = int(data_cfg.get("fold_idx", 0))
+    num_folds = int(data_cfg.get("num_folds", 5))
+    folder_name = run_tag or (
+        f"{protocol}_fold{fold_idx}" if protocol == "artist_disjoint_kfold" else protocol
+    )
     dataset_root = Path(data_cfg["dataset_root"])
-    out_dir = Path(tr_cfg["output_dir"]) / protocol
+    out_dir = Path(tr_cfg["output_dir"]) / folder_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
     records = scan_nava_dataset(dataset_root)
@@ -141,6 +157,9 @@ def run_protocol(
         held_out_instrument=int(data_cfg.get("held_out_instrument", 0)),
         dataset_root=dataset_root,
         num_classes=int(data_cfg["num_classes"]),
+        num_instruments=int(data_cfg.get("num_instruments", 5)),
+        num_folds=num_folds,
+        fold_idx=fold_idx,
         seed=int(cfg["seed"]),
     )
 
@@ -277,11 +296,13 @@ def run_protocol(
         for n, p in raw_model.named_parameters()
         if p.requires_grad and not n.startswith("stream_a.")
     ]
+    param_groups = []
+    if stream_a_params:
+        param_groups.append({"params": stream_a_params, "lr": float(tr_cfg["lr_stream_a"])})
+    if other_params:
+        param_groups.append({"params": other_params, "lr": float(tr_cfg["lr_lora_and_heads"])})
     optimizer = torch.optim.AdamW(
-        [
-            {"params": stream_a_params, "lr": float(tr_cfg["lr_stream_a"])},
-            {"params": other_params, "lr": float(tr_cfg["lr_lora_and_heads"])},
-        ],
+        param_groups,
         weight_decay=float(tr_cfg["weight_decay"]),
     )
     epochs = int(tr_cfg["epochs"])
@@ -302,6 +323,10 @@ def run_protocol(
         is_distributed=is_distributed,
         rank=rank,
     )
+    if resume_ckpt:
+        if rank == 0:
+            print(f"Resuming trainable weights from {resume_ckpt}", flush=True)
+        trainer.load_trainable_checkpoint(resume_ckpt)
     best_ckpt = trainer.fit(
         train_loader,
         val_loader,
@@ -324,11 +349,11 @@ def run_protocol(
             attention_weights_list=test_out["attention_weights"],  # type: ignore[arg-type]
             layer_weights=test_out["layer_weights"],  # type: ignore[arg-type]
             output_dir=out_dir,
-            prefix=f"{protocol}_test",
+            prefix=f"{folder_name}_test",
             hop_sec=float(data_cfg["hop_sec"]),
         )
         print(
-            f"[{protocol}] Test Accuracy={saved_metrics['accuracy']:.4f} | "
+            f"[{folder_name}] Test Accuracy={saved_metrics['accuracy']:.4f} | "
             f"Macro-F1={saved_metrics['macro_f1']:.4f} | "
             f"Weighted-F1={saved_metrics['weighted_f1']:.4f}",
             flush=True,
@@ -358,6 +383,13 @@ def main() -> None:
     parser.add_argument("--max-windows", type=int, default=None)
     parser.add_argument("--cache-dir", type=str, default=None)
     parser.add_argument("--max-minutes", type=float, default=None)
+    parser.add_argument("--stream-mode", type=str, default=None, choices=["dual", "stream_a_only"])
+    parser.add_argument("--resume-ckpt", type=str, default=None)
+    parser.add_argument("--fold-idx", type=int, default=None)
+    parser.add_argument("--num-folds", type=int, default=None)
+    parser.add_argument("--min-layer-idx", type=int, default=None)
+    parser.add_argument("--stream-b-dropout", type=float, default=None)
+    parser.add_argument("--run-tag", type=str, default=None)
     args = parser.parse_args()
 
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
@@ -388,6 +420,16 @@ def main() -> None:
         cfg["training"]["num_workers"] = args.num_workers
     if args.max_windows is not None:
         cfg["data"]["max_windows_per_bag"] = args.max_windows
+    if args.stream_mode is not None:
+        cfg["fusion_and_mil"]["stream_mode"] = args.stream_mode
+    if args.fold_idx is not None:
+        cfg["data"]["fold_idx"] = args.fold_idx
+    if args.num_folds is not None:
+        cfg["data"]["num_folds"] = args.num_folds
+    if args.min_layer_idx is not None:
+        cfg["stream_b"]["min_layer_idx"] = args.min_layer_idx
+    if args.stream_b_dropout is not None:
+        cfg["fusion_and_mil"]["stream_b_dropout_prob"] = args.stream_b_dropout
 
     protocol = args.protocol or cfg["data"]["split_protocol"]
     radif_yaml = Path(args.radif_config)
@@ -395,12 +437,14 @@ def main() -> None:
     had_error = False
     try:
         results = {}
-        results[protocol] = run_protocol(
+        results[args.run_tag or protocol] = run_protocol(
             cfg,
             protocol=protocol,
             radif_yaml=radif_yaml,
             cache_dir=args.cache_dir,
             max_minutes=args.max_minutes,
+            resume_ckpt=args.resume_ckpt,
+            run_tag=args.run_tag,
             rank=rank,
             local_rank=local_rank,
             world_size=world_size,
