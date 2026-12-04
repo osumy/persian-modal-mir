@@ -119,6 +119,12 @@ class PestoMaqamFrontend(nn.Module):
     def output_dim(self) -> int:
         return self.num_dangs * self.bins_per_octave
 
+    def train(self, mode: bool = True) -> "PestoMaqamFrontend":
+        """Toggle training mode for chroma-roll augmentation while keeping PESTO frozen in eval."""
+        super().train(mode)
+        self.pesto.eval()
+        return self
+
     def _forward_chunk(self, waveforms: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         self.pesto.eval()
         # Run PESTO in float32 for numerical stability under AMP autocast

@@ -34,7 +34,7 @@ data:
 
 augmentation:
   enabled: true
-  sox_pitch_shift_cents: [-150, 150] # Subtle time-domain pitch shift (via isolated sox CLI) for tonic robustness
+  sox_pitch_shift_cents: [0, 0]      # Disabled on Kaggle (sox/pitch_shift causes silent worker crashes; use GPU chroma_roll_max_bins instead)
   chroma_roll_max_bins: 15           # Active circular pitch-histogram roll during training (up to ±300 cents)
   time_mask_max_ratio: 0.10
   prob: 0.4

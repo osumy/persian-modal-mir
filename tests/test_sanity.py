@@ -235,8 +235,11 @@ def test_forward_backward_shapes() -> None:
     )
 
 
-def test_stream_a_only_and_v11_features() -> None:
-    """Verify Stream-A-only ablation mode, chroma roll, temporal PE, and layer masking."""
+def test_stream_a_only_and_v11_features(tmp_path: Path) -> None:
+    """Verify Stream-A-only mode (including Trainer train/eval), chroma roll, and temporal PE."""
+    from torch.utils.data import DataLoader
+    from src.training.trainer import Trainer
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     sr = 16000
     win_len = sr * 4
@@ -262,6 +265,8 @@ def test_stream_a_only_and_v11_features() -> None:
         use_temporal_pe=True,
     ).to(device)
     model.train()
+    assert model.frontend.training is True
+    assert model.frontend.pesto.training is False
 
     windows = 0.2 * torch.randn(2, 3, win_len, device=device)
     mask = torch.tensor(
@@ -276,6 +281,42 @@ def test_stream_a_only_and_v11_features() -> None:
     loss.backward()
     assert model.stream_a.input_proj[1].weight.grad is not None
     assert model.abmil.temporal_scale.grad is not None
+
+    # Verify Trainer train_one_epoch + evaluate end-to-end with stream_b=None
+    batch_item = {
+        "windows": 0.2 * torch.randn(2, win_len),
+        "label": 0,
+        "instrument": 1,
+        "artist_id": "01",
+        "track_id": "1_0_01_01",
+    }
+    batch_item2 = {
+        "windows": 0.2 * torch.randn(2, win_len),
+        "label": 1,
+        "instrument": 2,
+        "artist_id": "02",
+        "track_id": "2_1_02_01",
+    }
+    loader = DataLoader([batch_item, batch_item2], batch_size=2, collate_fn=collate_nava_bags)
+    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=1e-3)
+    trainer = Trainer(
+        model=model,
+        criterion=HybridModalLoss(),
+        optimizer=opt,
+        scheduler=None,
+        device=device,
+        output_dir=tmp_path,
+        grad_accum_steps=1,
+        use_amp_fp16=False,
+    )
+    tr_loss, _, _ = trainer.train_one_epoch(loader, epoch=1)
+    assert math.isfinite(tr_loss)
+    assert model.frontend.training is True
+    assert model.frontend.pesto.training is False
+
+    val_out = trainer.evaluate(loader, split_name="Val")
+    assert val_out["layer_weights"] is None
+    assert "macro_f1" in val_out["metrics"]
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA GPU required for VRAM budget test")

@@ -78,8 +78,8 @@ class Trainer:
         self, loader: DataLoader, epoch: int, sampler: Optional[object] = None
     ) -> Tuple[float, float, float]:
         self.model.train()
-        # Keep frozen PESTO front-end strictly in eval mode
-        self.raw_model.frontend.eval()
+        # Keep frozen PESTO strictly in eval mode while allowing frontend chroma-roll during training
+        self.raw_model.frontend.pesto.eval()
         if sampler is not None and hasattr(sampler, "set_epoch"):
             sampler.set_epoch(epoch)
 
@@ -209,11 +209,13 @@ class Trainer:
         instruments: List[int] = []
         track_ids: List[str] = []
         attn_list: List[np.ndarray] = []
-        last_layer_weights: List[float] = (
-            torch.softmax(self.raw_model.stream_b.layer_weights, dim=0)
+        last_layer_weights: Optional[List[float]] = (
+            self.raw_model.stream_b.normalized_layer_weights()
             .detach()
             .cpu()
             .tolist()
+            if getattr(self.raw_model, "stream_b", None) is not None
+            else None
         )
 
         for batch in tqdm(
