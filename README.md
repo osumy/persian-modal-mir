@@ -135,3 +135,15 @@ python scripts/run_experiment.py \
 ```bash
 kaggle kernels push -p notebooks/
 ```
+
+---
+
+## Latest Experimental Results (Kaggle Run V10)
+
+| Protocol | Epochs | Test Accuracy | Test Macro-F1 | Test Weighted-F1 | Full Report |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`random`** (leaky artist baseline) | 5 | **68.63%** | **0.6810** | **0.6792** | [Markdown Report](reports/EXPERIMENTAL_REPORT_V10.md) |
+| **`artist_disjoint`** (3 unseen test artists) | 8 (best Ep 5) | **17.59%** *(Val: 37.05%)* | **0.1364** *(Val: 0.3247)* | **0.1333** | [Scientific PDF Report](reports/Persian_Modal_MIR_Experimental_Report.pdf) |
+
+- All V10 metrics, training histories, Kaggle plots, and analytical figures are archived in [`results/kaggle_v10/`](results/kaggle_v10/).
+- See [`reports/EXPERIMENTAL_REPORT_V10.md`](reports/EXPERIMENTAL_REPORT_V10.md) and [`reports/Persian_Modal_MIR_Experimental_Report.pdf`](reports/Persian_Modal_MIR_Experimental_Report.pdf) for the complete diagnostic (including the split instrument skew finding and V11 roadmap).

@@ -1,0 +1,185 @@
+{
+  "accuracy": 0.17590361445783131,
+  "macro_f1": 0.13644036968001644,
+  "weighted_f1": 0.13330103565289922,
+  "confusion_matrix": [
+    [
+      0,
+      21,
+      0,
+      2,
+      0,
+      12,
+      29
+    ],
+    [
+      2,
+      19,
+      1,
+      1,
+      0,
+      0,
+      27
+    ],
+    [
+      0,
+      36,
+      1,
+      1,
+      5,
+      2,
+      27
+    ],
+    [
+      0,
+      25,
+      0,
+      10,
+      2,
+      0,
+      16
+    ],
+    [
+      5,
+      15,
+      3,
+      1,
+      8,
+      10,
+      32
+    ],
+    [
+      0,
+      18,
+      0,
+      2,
+      4,
+      0,
+      21
+    ],
+    [
+      0,
+      22,
+      0,
+      0,
+      0,
+      0,
+      35
+    ]
+  ],
+  "classification_report": {
+    "Shur": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 64.0
+    },
+    "Mahour": {
+      "precision": 0.12179487179487179,
+      "recall": 0.38,
+      "f1-score": 0.18446601941747573,
+      "support": 50.0
+    },
+    "Segah": {
+      "precision": 0.2,
+      "recall": 0.013888888888888888,
+      "f1-score": 0.025974025974025976,
+      "support": 72.0
+    },
+    "Chahargah": {
+      "precision": 0.5882352941176471,
+      "recall": 0.18867924528301888,
+      "f1-score": 0.2857142857142857,
+      "support": 53.0
+    },
+    "Homayoun": {
+      "precision": 0.42105263157894735,
+      "recall": 0.10810810810810811,
+      "f1-score": 0.17204301075268819,
+      "support": 74.0
+    },
+    "Nava": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 45.0
+    },
+    "Rast-Panjgah": {
+      "precision": 0.18716577540106952,
+      "recall": 0.6140350877192983,
+      "f1-score": 0.28688524590163933,
+      "support": 57.0
+    },
+    "accuracy": 0.17590361445783131,
+    "macro avg": {
+      "precision": 0.21689265327036228,
+      "recall": 0.1863873328570449,
+      "f1-score": 0.13644036968001644,
+      "support": 415.0
+    },
+    "weighted avg": {
+      "precision": 0.2252832725606794,
+      "recall": 0.17590361445783131,
+      "f1-score": 0.13330103565289922,
+      "support": 415.0
+    }
+  },
+  "overlapping_pairs": {
+    "Shur_vs_Nava": {
+      "support": 109,
+      "pair_accuracy": 0.0,
+      "mutual_confusion_rate": 0.11009174311926606,
+      "Shur_predicted_as_Nava": 12,
+      "Nava_predicted_as_Shur": 0
+    },
+    "Mahour_vs_Rast-Panjgah": {
+      "support": 107,
+      "pair_accuracy": 0.5046728971962616,
+      "mutual_confusion_rate": 0.45794392523364486,
+      "Mahour_predicted_as_Rast-Panjgah": 27,
+      "Rast-Panjgah_predicted_as_Mahour": 22
+    }
+  },
+  "per_instrument": {
+    "Kamancheh": {
+      "count": 196,
+      "accuracy": 0.1326530612244898,
+      "macro_f1": 0.09957317205506803
+    },
+    "Tar": {
+      "count": 10,
+      "accuracy": 0.1,
+      "macro_f1": 0.06060606060606061
+    },
+    "Setar": {
+      "count": 3,
+      "accuracy": 0.6666666666666666,
+      "macro_f1": 0.4
+    },
+    "Ney": {
+      "count": 205,
+      "accuracy": 0.2146341463414634,
+      "macro_f1": 0.159669994503654
+    },
+    "Santoor": {
+      "count": 1,
+      "accuracy": 0.0,
+      "macro_f1": 0.0
+    }
+  },
+  "culturemert_layer_weights": [
+    0.07659594714641571,
+    0.07601598650217056,
+    0.07613800466060638,
+    0.07608398795127869,
+    0.07623907178640366,
+    0.07582588493824005,
+    0.07631929963827133,
+    0.07636758685112,
+    0.0751061663031578,
+    0.07668683677911758,
+    0.07823994010686874,
+    0.07991655170917511,
+    0.08046474307775497
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "artist_disjoint": {
+    "accuracy": 0.17590361445783131,
+    "macro_f1": 0.13644036968001644,
+    "weighted_f1": 0.13330103565289922,
+    "overlapping_pairs": {
+      "Shur_vs_Nava": {
+        "support": 109,
+        "pair_accuracy": 0.0,
+        "mutual_confusion_rate": 0.11009174311926606,
+        "Shur_predicted_as_Nava": 12,
+        "Nava_predicted_as_Shur": 0
+      },
+      "Mahour_vs_Rast-Panjgah": {
+        "support": 107,
+        "pair_accuracy": 0.5046728971962616,
+        "mutual_confusion_rate": 0.45794392523364486,
+        "Mahour_predicted_as_Rast-Panjgah": 27,
+        "Rast-Panjgah_predicted_as_Mahour": 22
+      }
+    },
+    "per_instrument": {
+      "Kamancheh": {
+        "count": 196,
+        "accuracy": 0.1326530612244898,
+        "macro_f1": 0.09957317205506803
+      },
+      "Tar": {
+        "count": 10,
+        "accuracy": 0.1,
+        "macro_f1": 0.06060606060606061
+      },
+      "Setar": {
+        "count": 3,
+        "accuracy": 0.6666666666666666,
+        "macro_f1": 0.4
+      },
+      "Ney": {
+        "count": 205,
+        "accuracy": 0.2146341463414634,
+        "macro_f1": 0.159669994503654
+      },
+      "Santoor": {
+        "count": 1,
+        "accuracy": 0.0,
+        "macro_f1": 0.0
+      }
+    }
+  },
+  "random": {
+    "accuracy": 0.6862745098039216,
+    "macro_f1": 0.6810082196303748,
+    "weighted_f1": 0.6792413888383889,
+    "overlapping_pairs": {
+      "Shur_vs_Nava": {
+        "support": 105,
+        "pair_accuracy": 0.5238095238095238,
+        "mutual_confusion_rate": 0.09523809523809523,
+        "Shur_predicted_as_Nava": 9,
+        "Nava_predicted_as_Shur": 1
+      },
+      "Mahour_vs_Rast-Panjgah": {
+        "support": 104,
+        "pair_accuracy": 0.7019230769230769,
+        "mutual_confusion_rate": 0.028846153846153848,
+        "Mahour_predicted_as_Rast-Panjgah": 3,
+        "Rast-Panjgah_predicted_as_Mahour": 0
+      }
+    },
+    "per_instrument": {
+      "Kamancheh": {
+        "count": 62,
+        "accuracy": 0.8225806451612904,
+        "macro_f1": 0.7999637480677037
+      },
+      "Tar": {
+        "count": 50,
+        "accuracy": 0.46,
+        "macro_f1": 0.37594108789760966
+      },
+      "Setar": {
+        "count": 89,
+        "accuracy": 0.7078651685393258,
+        "macro_f1": 0.6938578329882678
+      },
+      "Ney": {
+        "count": 75,
+        "accuracy": 0.6533333333333333,
+        "macro_f1": 0.6096020390138037
+      },
+      "Santoor": {
+        "count": 81,
+        "accuracy": 0.7283950617283951,
+        "macro_f1": 0.7168599053433917
+      }
+    }
+  }
+}
